@@ -13,6 +13,14 @@ Pages are rendered natively (`PdfRenderer` on Android, PDFKit on iOS) and everyt
 else (pager, zoom, gestures, states) is shared Compose code. The library depends only
 on Compose Foundation/UI and kotlinx-coroutines.
 
+## Demo
+
+The sample app demonstrates PDF page navigation and vertical paging on both platforms.
+
+| Android | iOS |
+|:---:|:---:|
+| <img src="docs/images/android-demo.gif" alt="Android PDF viewer demo" width="300" /> | <img src="docs/images/ios-demo.gif" alt="iOS PDF viewer demo" width="300" /> |
+
 ## Installation
 
 ```kotlin
@@ -30,22 +38,26 @@ Requirements: Android `minSdk` 24, iOS (`iosArm64`, `iosSimulatorArm64`).
 
 ## Usage
 
+### Load a PDF
+
+Choose a `PdfSource` for a local file, in-memory bytes, or a remote URL:
+
 ```kotlin
-@Composable
-fun DocumentScreen(path: String) {
-    val state = rememberPdfViewerState(PdfSource.File(path))
-    PdfViewer(state, Modifier.fillMaxSize())
-}
+PdfSource.File("/absolute/path/to/document.pdf")  // local file on the device
+PdfSource.Bytes(bytes)                            // PDF already in memory
+PdfSource.Remote("https://example.com/doc.pdf")   // download and cache a remote PDF
 ```
 
-### Sources
+`PdfSource.Bytes` is compared by identity. In a composable, remember the instance so
+the document stays open across recompositions:
 
 ```kotlin
-PdfSource.File("/absolute/path/to/file.pdf")
-
-// Compared by identity: remember the instance so the document is not reopened.
 val bytes = remember(data) { PdfSource.Bytes(data) }
+```
 
+For a remote PDF that requires headers:
+
+```kotlin
 PdfSource.Remote(
     url = "https://example.com/report.pdf",
     headers = mapOf("Authorization" to "Bearer $token"),
@@ -60,6 +72,18 @@ On Android, add the internet permission to your app to use `PdfSource.Remote`:
 
 ```xml
 <uses-permission android:name="android.permission.INTERNET" />
+```
+
+### Display the document
+
+Pass the source to `rememberPdfViewerState`, then display it with `PdfViewer`:
+
+```kotlin
+@Composable
+fun DocumentScreen(path: String) {
+    val state = rememberPdfViewerState(PdfSource.File(path))
+    PdfViewer(state, Modifier.fillMaxSize())
+}
 ```
 
 ### State and errors
