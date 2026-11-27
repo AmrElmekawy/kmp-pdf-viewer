@@ -18,6 +18,7 @@ import platform.Foundation.writeToFile
 import platform.PDFKit.PDFDocument
 import platform.PDFKit.PDFDocumentOwnerPasswordOption
 import platform.PDFKit.PDFDocumentUserPasswordOption
+import platform.PDFKit.kPDFDisplayBoxCropBox
 import platform.UIKit.UIGraphicsPDFRenderer
 import platform.UIKit.UIGraphicsPDFRendererFormat
 import platform.posix.memcpy
@@ -44,6 +45,12 @@ internal object PdfFixtures {
     fun rotated(): NSData {
         val document = PDFDocument(data = pages(200.0 to 300.0))
         document.pageAtIndex(0u)?.rotation = 90
+        return checkNotNull(document.dataRepresentation())
+    }
+
+    fun cropped(): NSData {
+        val document = PDFDocument(data = pages(200.0 to 300.0))
+        document.pageAtIndex(0u)?.setBounds(CGRectMake(20.0, 30.0, 150.0, 200.0), forBox = kPDFDisplayBoxCropBox)
         return checkNotNull(document.dataRepresentation())
     }
 

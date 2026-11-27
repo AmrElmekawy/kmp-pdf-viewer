@@ -3,13 +3,13 @@
 A Compose Multiplatform PDF viewer for **Android** and **iOS**.
 
 - Local file, in-memory bytes, or remote URL sources
-- Horizontal or vertical page swiping, with the current page observable and controllable
+- Horizontal or vertical page swiping, or continuous vertical scrolling, with the current page observable and controllable
 - Pinch zoom, pan while zoomed, and double-tap zoom/reset
 - Loading and error states (with retry) that you can replace with your own
 - Right-to-left layouts, localizable page descriptions for accessibility
 - Bounded memory use
 
-Pages are rendered natively (`PdfRenderer` on Android, PDFKit on iOS) and everything
+Pages are rendered natively (`PdfRenderer` on Android; PDFKit or Core Graphics on iOS) and everything
 else (pager, zoom, gestures, states) is shared Compose code. The library depends only
 on Compose Foundation/UI and kotlinx-coroutines.
 
@@ -45,7 +45,7 @@ Choose a `PdfSource` for a local file, in-memory bytes, or a remote URL:
 ```kotlin
 PdfSource.File("/absolute/path/to/document.pdf")  // local file on the device
 PdfSource.Bytes(bytes)                            // PDF already in memory
-PdfSource.Remote("https://example.com/doc.pdf")   // download and cache a remote PDF
+PdfSource.Remote("https://example.com/doc.pdf")   // load a remote PDF
 ```
 
 `PdfSource.Bytes` is compared by identity. In a composable, remember the instance so
@@ -64,9 +64,16 @@ PdfSource.Remote(
 )
 ```
 
-Remote documents are downloaded once to the app's cache directory and reused (for
-example after rotation). The cache key covers the URL **and every header**, so different
-credentials never share a cached file. `state.reload()` downloads the document again.
+On iOS and Android 26+, remote documents are read progressively when the server supports
+HTTP byte ranges and supplies a strong ETag. Requested blocks are kept in a bounded in-memory
+cache; this does not create a complete persistent disk copy. Opening a document reads page
+sizes eagerly, so requests may include metadata for pages that are not yet visible.
+
+Android 24–25, and servers without suitable range responses or a strong ETag, use a full
+download stored in the app's cache directory. Cached downloads are keyed by URL **and every
+header**, so different credentials do not share a file. `state.reload()` bypasses any existing
+disk copy and reopens the remote source. Cancelling an open or closing the document cancels
+active network access; cancelling an individual offscreen render may wait for the read timeout.
 
 On Android, add the internet permission to your app to use `PdfSource.Remote`:
 
@@ -138,6 +145,17 @@ PdfViewer(state, Modifier.fillMaxSize(), orientation = Orientation.Vertical)
 `reverseLayout = true` puts the next page above instead. The layout direction does not
 affect vertical paging.
 
+### Continuous vertical scrolling
+
+Pass `continuousScroll = true` to display pages in a continuous vertical list. Each page
+is sized to the available width and retains its own aspect ratio. `currentPage` reports the
+first visible page, and `scrollToPage` navigates in the list. Page spacing and
+`reverseLayout` also apply. In this mode `orientation` is ignored.
+
+```kotlin
+PdfViewer(state, Modifier.fillMaxSize(), continuousScroll = true, pageSpacing = 8.dp)
+```
+
 ### Right-to-left and accessibility
 
 Horizontal pages follow `LocalLayoutDirection`: in a right-to-left layout the next page is
@@ -178,17 +196,18 @@ if (fullscreen) {
 
 - **Android:** uses the framework `PdfRenderer` (no dependency). In-memory documents are
   written to a temporary file in the app's cache directory, deleted when closed.
-- **iOS:** uses PDFKit, drawn into a CoreGraphics bitmap whose pixels are copied into
-  Skia-owned memory. `NSURLSession` has no separate connect timeout, so remote downloads
-  use one 30-second idle timeout.
-- **Limits:** downloads are capped at 100 MiB, a rendered page at 4096 px per side and
-  8 megapixels, and the page cache at 5 pages and 64 MiB.
+- **iOS:** uses PDFKit for local and fully downloaded documents and Core Graphics for
+  progressive documents. Rendered pixels are copied into Skia-owned memory. `NSURLSession`
+  uses a 30-second request idle timeout.
+- **Limits:** remote PDFs are capped at 100 MiB. Full-page preview bitmaps are limited to
+  4096 px per side and 8 megapixels; the preview cache has a 64 MiB budget and, in paged mode,
+  a five-page limit. High-resolution tiles have a separate limit of up to 32 MiB for the
+  active zoomed page; progressive source blocks have a separate limit of up to 4 MiB.
 
 ## Limitations
 
 Not supported in 0.1.0: password-protected documents (reported as `PasswordProtected`),
-text selection and search, annotations, forms, thumbnails, outlines, continuous
-(non-paged) scrolling, and desktop or web targets.
+text selection and search, annotations, forms, thumbnails, outlines, and desktop or web targets.
 
 ## Sample
 

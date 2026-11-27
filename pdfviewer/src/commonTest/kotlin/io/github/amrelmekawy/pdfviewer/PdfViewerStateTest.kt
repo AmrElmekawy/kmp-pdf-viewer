@@ -55,6 +55,17 @@ class PdfViewerStateTest {
         }
 
     @Test
+    fun emptyDocumentIsRejectedAndClosed() =
+        runTest {
+            val document = FakePdfDocument(pageCount = 0)
+            val (state, job) = started(Opener { document })
+            assertEquals(PdfLoadState.Failed(PdfError.InvalidDocument), state.loadState)
+            assertEquals(0, state.pageCount)
+            assertEquals(1, document.closeCount)
+            job.cancel()
+        }
+
+    @Test
     fun mapsExpectedFailuresAndHidesUnexpectedOnes() =
         runTest {
             val (notFound, job1) = started(Opener { throw PdfException(PdfError.NotFound) })

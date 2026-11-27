@@ -1,5 +1,6 @@
 package io.github.amrelmekawy.pdfviewer
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -11,6 +12,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import io.github.amrelmekawy.pdfviewer.internal.PageBitmapCache
 import io.github.amrelmekawy.pdfviewer.internal.PdfDocument
+import io.github.amrelmekawy.pdfviewer.internal.PdfException
+import io.github.amrelmekawy.pdfviewer.internal.PdfRenderLimits
 import io.github.amrelmekawy.pdfviewer.internal.openPdfDocument
 import io.github.amrelmekawy.pdfviewer.internal.rememberCacheDir
 import io.github.amrelmekawy.pdfviewer.internal.toPdfError
@@ -41,7 +44,7 @@ public class PdfViewerState internal constructor(
 
     /** The 0-based index of the page currently shown. */
     public val currentPage: Int
-        get() = pagerState?.currentPage ?: pendingPage
+        get() = if (continuousActive) listState?.firstVisibleItemIndex ?: pendingPage else pagerState?.currentPage ?: pendingPage
 
     /**
      * Shows [page], clamped to `0 until pageCount`. Does nothing until [loadState] is
@@ -53,24 +56,53 @@ public class PdfViewerState internal constructor(
         page: Int,
         animate: Boolean = true,
     ) {
-        val pager = pagerState ?: return
+        if (pageCount == 0) return
         val target = page.coerceIn(0, pageCount - 1)
-        if (animate) pager.animateScrollToPage(target) else pager.scrollToPage(target)
+        if (continuousActive) {
+            val list = listState ?: return
+            if (animate) list.animateScrollToItem(target) else list.scrollToItem(target)
+        } else {
+            val pager = pagerState ?: return
+            if (animate) pager.animateScrollToPage(target) else pager.scrollToPage(target)
+        }
     }
 
     /**
      * Opens the document again, for example after a [PdfLoadState.Failed].
      *
-     * A [PdfSource.Remote] is downloaded again even if a cached copy exists.
+     * A [PdfSource.Remote] bypasses any cached disk copy and opens again.
      * The current page is kept when possible.
      */
     public fun reload() {
         reloadRequests.trySend(Unit)
     }
 
+    internal fun reportPageError(
+        failedDocument: PdfDocument,
+        error: Exception,
+    ) {
+        if (document === failedDocument && loadState is PdfLoadState.Ready) {
+            loadState = PdfLoadState.Failed(error.toPdfError())
+        }
+    }
+
     // Created only once the page count is known, so the pager never clamps the initial page to 0.
     internal var pagerState: PagerState? by mutableStateOf(null)
         private set
+
+    internal var listState: LazyListState? by mutableStateOf(null)
+        private set
+
+    private var continuousActive by mutableStateOf(false)
+
+    /** Switch layouts without losing the current page. */
+    internal suspend fun setContinuous(active: Boolean) {
+        if (continuousActive == active) return
+        val page = currentPage
+        if (active) listState?.scrollToItem(page) else pagerState?.scrollToPage(page)
+        continuousActive = active
+        bitmapCache = PageBitmapCache(maxEntries = if (active) Int.MAX_VALUE else PdfRenderLimits.CACHE_MAX_ENTRIES)
+    }
 
     internal var document: PdfDocument? by mutableStateOf(null)
         private set
@@ -101,12 +133,17 @@ public class PdfViewerState internal constructor(
         loadState = PdfLoadState.Loading
         try {
             val opened = open(bypassCache)
+            if (opened.pageCount <= 0) {
+                withContext(NonCancellable) { opened.close() }
+                throw PdfException(PdfError.InvalidDocument)
+            }
             document = opened
-            bitmapCache = PageBitmapCache()
+            bitmapCache = PageBitmapCache(maxEntries = if (continuousActive) Int.MAX_VALUE else PdfRenderLimits.CACHE_MAX_ENTRIES)
             pagerState =
                 PagerState(currentPage = pendingPage.coerceIn(0, (opened.pageCount - 1).coerceAtLeast(0))) {
                     opened.pageCount
                 }
+            listState = LazyListState(firstVisibleItemIndex = pendingPage.coerceIn(0, (opened.pageCount - 1).coerceAtLeast(0)))
             loadState = PdfLoadState.Ready(opened.pageCount)
         } catch (e: CancellationException) {
             throw e
@@ -119,6 +156,7 @@ public class PdfViewerState internal constructor(
         val closing = document ?: return
         document = null
         pagerState = null
+        listState = null
         bitmapCache = PageBitmapCache()
         closing.close()
     }

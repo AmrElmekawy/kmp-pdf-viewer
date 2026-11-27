@@ -31,11 +31,17 @@ public sealed interface PdfSource {
     }
 
     /**
-     * A PDF downloaded over HTTP(S) from [url], sending [headers] with the request.
+     * A PDF loaded over HTTP(S) from [url], sending [headers] with each request.
      *
-     * The download is cached on disk per URL and header set, so reopening the same source
-     * (for example after rotation) does not download it again. [PdfViewerState.reload]
-     * ignores the cached copy and downloads the document again.
+     * On iOS and Android 26+, servers that support byte ranges and provide a strong ETag
+     * are read progressively using a bounded in-memory block cache. Opening reads page
+     * sizes eagerly, which may fetch metadata for pages outside the viewport. No complete
+     * disk copy is kept for progressive sources.
+     *
+     * Android 24–25 and servers without suitable range responses or a strong ETag use a full
+     * download cached on disk per URL and header set. [PdfViewerState.reload] bypasses any
+     * existing disk copy. Closing the document cancels active network access; cancellation
+     * of an individual offscreen render may wait for the read timeout.
      *
      * Compared by value. [toString] omits header values, which often hold credentials.
      */

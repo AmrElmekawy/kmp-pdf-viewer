@@ -137,12 +137,23 @@ class DownloadTest {
     @Test
     fun announcedContentLengthOverTheLimitIsTooLarge() =
         runBlocking {
+            // Keep the response open until the client has examined the headers. Closing an
+            // unfinished fixed-length response immediately can reset the socket before the
+            // headers arrive, turning this test into a connection-failure race.
+            val finished = CountDownLatch(1)
             handler = {
                 it.sendResponseHeaders(200, PdfRenderLimits.MAX_DOWNLOAD_BYTES + 1)
+                it.responseBody.write(0)
+                it.responseBody.flush()
+                finished.await(5, TimeUnit.SECONDS)
             }
-            val error = assertFailsWith<PdfException> { downloadPdf(source(), cacheDir, bypassCache = false) }
-            assertEquals(PdfError.TooLarge, error.error)
-            assertTrue(partFiles().isEmpty())
+            try {
+                val error = assertFailsWith<PdfException> { downloadPdf(source(), cacheDir, bypassCache = false) }
+                assertEquals(PdfError.TooLarge, error.error)
+                assertTrue(partFiles().isEmpty())
+            } finally {
+                finished.countDown()
+            }
         }
 
     @Test

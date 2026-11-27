@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -110,6 +111,19 @@ class PdfViewerUiTest {
         }
 
     @Test
+    fun existingTrailingErrorLambdaRemainsSupported(): Unit =
+        runComposeUiTest {
+            setContent {
+                PdfViewer(rememberPdfViewerState(PdfSource.Bytes("broken".encodeToByteArray()))) { _, _ ->
+                    BasicText("trailing error")
+                }
+            }
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodes(hasText("trailing error")).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+
+    @Test
     fun customErrorSlotReceivesTheErrorAndRetry(): Unit =
         runComposeUiTest {
             var retries = 0
@@ -185,6 +199,102 @@ class PdfViewerUiTest {
             onNodeWithTag(VIEWER).performTouchInput { swipeLeft() }
             waitForIdle()
             assertEquals(0, state.currentPage)
+        }
+
+    @Test
+    fun continuousScrollShowsNextPageAndSupportsProgrammaticNavigation(): Unit =
+        runComposeUiTest {
+            lateinit var state: PdfViewerState
+            lateinit var scope: CoroutineScope
+            setContent {
+                scope = rememberCoroutineScope()
+                state = rememberPdfViewerState(threePages)
+                PdfViewer(state, Modifier.size(300.dp, 400.dp).testTag(VIEWER), continuousScroll = true)
+            }
+            waitForPage("Page 1 of 3")
+            onNodeWithTag(VIEWER).performTouchInput { swipeUp() }
+            waitUntil(timeoutMillis = 10_000) { state.currentPage > 0 }
+            scope.launch { state.scrollToPage(2, animate = false) }
+            waitUntil(timeoutMillis = 10_000) { state.currentPage == 2 }
+            onNodeWithContentDescription("Page 3 of 3").assertExists()
+        }
+
+    @Test
+    fun continuousScrollDisplaysPagesWithDifferentAspectRatiosTogether(): Unit =
+        runComposeUiTest {
+            val mixed = PdfSource.Bytes(PdfFixtures.pages(200.0 to 100.0, 200.0 to 200.0).toByteArray())
+            setContent {
+                PdfViewer(rememberPdfViewerState(mixed), Modifier.size(300.dp, 400.dp), continuousScroll = true)
+            }
+            waitForPage("Page 1 of 2")
+            waitForPage("Page 2 of 2")
+        }
+
+    @Test
+    fun switchingBetweenPagedAndContinuousKeepsTheCurrentPage(): Unit =
+        runComposeUiTest {
+            lateinit var state: PdfViewerState
+            lateinit var scope: CoroutineScope
+            val continuous = mutableStateOf(false)
+            setContent {
+                scope = rememberCoroutineScope()
+                state = rememberPdfViewerState(threePages)
+                PdfViewer(state, Modifier.size(300.dp, 400.dp), continuousScroll = continuous.value)
+            }
+            waitForPage("Page 1 of 3")
+            scope.launch { state.scrollToPage(1, animate = false) }
+            waitUntil(timeoutMillis = 10_000) { state.currentPage == 1 }
+            continuous.value = true
+            waitUntil(timeoutMillis = 10_000) { state.listState?.firstVisibleItemIndex == 1 }
+            assertEquals(1, state.currentPage)
+            continuous.value = false
+            waitForIdle()
+            assertEquals(1, state.currentPage)
+            scope.launch { state.scrollToPage(2, animate = false) }
+            waitUntil(timeoutMillis = 10_000) { state.pagerState?.currentPage == 2 }
+            assertEquals(2, state.currentPage)
+        }
+
+    @Test
+    fun continuousScrollKeepsAllVisibleShortPagePreviews(): Unit =
+        runComposeUiTest {
+            val shortPages = PdfSource.Bytes(PdfFixtures.pages(*Array(8) { 200.0 to 20.0 }).toByteArray())
+            lateinit var state: PdfViewerState
+            setContent {
+                state = rememberPdfViewerState(shortPages)
+                PdfViewer(state, Modifier.size(300.dp, 400.dp), continuousScroll = true)
+            }
+            waitForPage("Page 8 of 8")
+            waitUntil(timeoutMillis = 10_000) { (0 until 8).all { state.bitmapCache.bitmap(it) != null } }
+        }
+
+    @Test
+    fun continuousScrollCanNavigateToShortLastPage(): Unit =
+        runComposeUiTest {
+            val shortPages = PdfSource.Bytes(PdfFixtures.pages(200.0 to 100.0, 200.0 to 50.0).toByteArray())
+            lateinit var state: PdfViewerState
+            lateinit var scope: CoroutineScope
+            setContent {
+                scope = rememberCoroutineScope()
+                state = rememberPdfViewerState(shortPages)
+                PdfViewer(state, Modifier.size(300.dp, 400.dp), continuousScroll = true)
+            }
+            waitForPage("Page 1 of 2")
+            scope.launch { state.scrollToPage(1, animate = false) }
+            waitUntil(timeoutMillis = 10_000) { state.currentPage == 1 }
+            onNodeWithContentDescription("Page 2 of 2").assertExists()
+        }
+
+    @Test
+    fun continuousScrollHonorsInitialPage(): Unit =
+        runComposeUiTest {
+            lateinit var state: PdfViewerState
+            setContent {
+                state = rememberPdfViewerState(threePages, initialPage = 2)
+                PdfViewer(state, Modifier.size(300.dp, 400.dp), continuousScroll = true)
+            }
+            waitForPage("Page 3 of 3")
+            assertEquals(2, state.currentPage)
         }
 
     private fun assertSwipeShowsNextPage(

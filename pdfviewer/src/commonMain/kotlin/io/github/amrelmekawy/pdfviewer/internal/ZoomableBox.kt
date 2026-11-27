@@ -42,6 +42,7 @@ internal fun ZoomableBox(
     isCurrent: Boolean,
     onZoomedChange: (Boolean) -> Unit,
     onZoomSettled: (scale: Float) -> Unit,
+    onTransformChanged: (ZoomTransform) -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -57,6 +58,9 @@ internal fun ZoomableBox(
         currentOnZoomSettled(transform.scale)
     }
 
+    LaunchedEffect(transform, isCurrent) {
+        onTransformChanged(if (isCurrent) transform else ZoomTransform())
+    }
     LaunchedEffect(isCurrent, isZoomed) {
         if (isCurrent) onZoomedChange(isZoomed)
     }

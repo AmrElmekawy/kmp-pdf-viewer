@@ -2,6 +2,7 @@ package io.github.amrelmekawy.pdfviewer.internal
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.geometry.Size
@@ -31,6 +32,7 @@ internal class AndroidPdfDocument private constructor(
     private val renderer: PdfRenderer,
     private val pageSizes: List<Size>,
     private val ownedFile: File?,
+    private val failure: ProgressiveFailure?,
 ) : PdfDocument {
     private val lock = Mutex()
     private var closed = false
@@ -46,13 +48,58 @@ internal class AndroidPdfDocument private constructor(
         withContext(Dispatchers.IO) {
             lock.withLock {
                 if (closed) throw CancellationException("The document is closed.")
-                val page = renderer.openPage(index)
+                val page =
+                    try {
+                        renderer.openPage(index)
+                    } catch (e: Exception) {
+                        failure?.throwIfFailed()
+                        throw e
+                    }
                 try {
                     val bitmap = Bitmap.createBitmap(widthPx, bitmapHeightFor(pageSizes[index], widthPx), Bitmap.Config.ARGB_8888)
                     // Rendered pages are transparent where the PDF draws nothing.
                     bitmap.eraseColor(Color.WHITE)
                     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    failure?.throwIfFailed()
                     bitmap.asImageBitmap()
+                } catch (e: Exception) {
+                    failure?.throwIfFailed()
+                    throw e
+                } finally {
+                    page.close()
+                }
+            }
+        }
+
+    override suspend fun renderTile(
+        index: Int,
+        tile: PageTile,
+    ): ImageBitmap =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                if (closed) throw CancellationException("The document is closed.")
+                val page =
+                    try {
+                        renderer.openPage(index)
+                    } catch (e: Exception) {
+                        failure?.throwIfFailed()
+                        throw e
+                    }
+                try {
+                    val bitmap = Bitmap.createBitmap(tile.width, tile.height, Bitmap.Config.ARGB_8888)
+                    bitmap.eraseColor(Color.WHITE)
+                    // PdfRenderer's affine matrix maps page points into the tile bitmap.
+                    val transform =
+                        Matrix().apply {
+                            setScale(tile.pageWidth / pageSizes[index].width, tile.pageHeight / pageSizes[index].height)
+                            postTranslate(-tile.left.toFloat(), -tile.top.toFloat())
+                        }
+                    page.render(bitmap, null, transform, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    failure?.throwIfFailed()
+                    bitmap.asImageBitmap()
+                } catch (e: Exception) {
+                    failure?.throwIfFailed()
+                    throw e
                 } finally {
                     page.close()
                 }
@@ -61,6 +108,7 @@ internal class AndroidPdfDocument private constructor(
 
     override suspend fun close() {
         withContext(NonCancellable + Dispatchers.IO) {
+            failure?.cancel()
             lock.withLock {
                 if (closed) return@withLock
                 closed = true
@@ -84,6 +132,15 @@ internal class AndroidPdfDocument private constructor(
                     ownedFile?.delete()
                     throw PdfException(PdfError.NotFound, e)
                 }
+            return open(descriptor, ownedFile)
+        }
+
+        /** Opens a seekable descriptor, taking ownership of it. */
+        fun open(
+            descriptor: ParcelFileDescriptor,
+            ownedFile: File? = null,
+            failure: ProgressiveFailure? = null,
+        ): AndroidPdfDocument {
             var renderer: PdfRenderer? = null
             try {
                 val opened = PdfRenderer(descriptor)
@@ -92,11 +149,13 @@ internal class AndroidPdfDocument private constructor(
                     List(opened.pageCount) { index ->
                         opened.openPage(index).use { Size(it.width.toFloat(), it.height.toFloat()) }
                     }
-                return AndroidPdfDocument(descriptor, opened, sizes, ownedFile)
+                failure?.throwIfFailed()
+                return AndroidPdfDocument(descriptor, opened, sizes, ownedFile, failure)
             } catch (e: Exception) {
                 renderer?.close()
                 descriptor.close()
                 ownedFile?.delete()
+                failure?.throwIfFailed()
                 throw when (e) {
                     is SecurityException -> PdfException(PdfError.PasswordProtected, e)
                     is IOException -> PdfException(PdfError.InvalidDocument, e)

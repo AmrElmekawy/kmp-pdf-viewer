@@ -28,6 +28,7 @@ import platform.CoreGraphics.CGContextFillRect
 import platform.CoreGraphics.CGContextRelease
 import platform.CoreGraphics.CGContextScaleCTM
 import platform.CoreGraphics.CGContextSetRGBFillColor
+import platform.CoreGraphics.CGContextTranslateCTM
 import platform.CoreGraphics.CGImageAlphaInfo
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.kCGBitmapByteOrder32Big
@@ -68,6 +69,18 @@ internal class IosPdfDocument private constructor(
                 autoreleasepool {
                     render(page, widthPx, bitmapHeightFor(pageSizes[index], widthPx), pageSizes[index])
                 }
+            }
+        }
+
+    override suspend fun renderTile(
+        index: Int,
+        tile: PageTile,
+    ): ImageBitmap =
+        withContext(Dispatchers.Default) {
+            lock.withLock {
+                val page = document?.pageAtIndex(index.toULong())
+                if (closed || page == null) throw CancellationException("The document is closed.")
+                autoreleasepool { render(page, tile.width, tile.height, pageSizes[index], tile) }
             }
         }
 
@@ -121,6 +134,7 @@ private fun render(
     widthPx: Int,
     heightPx: Int,
     pageSize: Size,
+    tile: PageTile? = null,
 ): ImageBitmap {
     val rowBytes = widthPx * PdfRenderLimits.BYTES_PER_PIXEL
     val colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -138,7 +152,12 @@ private fun render(
         checkNotNull(context) { "Could not create a bitmap context." }
         CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0)
         CGContextFillRect(context, CGRectMake(0.0, 0.0, widthPx.toDouble(), heightPx.toDouble()))
-        CGContextScaleCTM(context, widthPx / pageSize.width.toDouble(), heightPx / pageSize.height.toDouble())
+        if (tile != null) CGContextTranslateCTM(context, -tile.left.toDouble(), -(tile.pageHeight - tile.top - tile.height).toDouble())
+        CGContextScaleCTM(
+            context,
+            (tile?.pageWidth ?: widthPx) / pageSize.width.toDouble(),
+            (tile?.pageHeight ?: heightPx) / pageSize.height.toDouble(),
+        )
         // drawWithBox applies the page rotation and the crop box origin.
         page.drawWithBox(kPDFDisplayBoxCropBox, toContext = context)
 

@@ -26,6 +26,12 @@ internal interface PdfDocument {
         widthPx: Int,
     ): ImageBitmap
 
+    /** Renders a pixel rectangle of a page at the given full-page raster dimensions. */
+    suspend fun renderTile(
+        index: Int,
+        tile: PageTile,
+    ): ImageBitmap
+
     /** Frees native resources after any in-flight render finishes. Later calls do nothing. */
     suspend fun close()
 }
@@ -45,6 +51,7 @@ internal expect suspend fun openPdfDocument(
 /** The directory the library may use for its own temporary and downloaded files. */
 internal class CacheDir(
     val path: String,
+    val platformContext: Any? = null,
 )
 
 @Composable

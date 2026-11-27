@@ -8,7 +8,15 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import platform.Foundation.NSCachesDirectory
 import platform.Foundation.NSData
 import platform.Foundation.NSFileManager
@@ -18,6 +26,7 @@ import platform.Foundation.NSUserDomainMask
 import platform.Foundation.create
 import platform.PDFKit.PDFDocument
 
+@OptIn(ExperimentalForeignApi::class)
 internal actual suspend fun openPdfDocument(
     source: PdfSource,
     cacheDir: CacheDir,
@@ -31,11 +40,51 @@ internal actual suspend fun openPdfDocument(
             }
             is PdfSource.Bytes -> IosPdfDocument.from(pdfDocument(source.bytes.toNSData()))
             is PdfSource.Remote -> {
-                val path = downloadPdf(source, cacheDir, bypassCache)
-                IosPdfDocument.from(pdfDocument(NSURL.fileURLWithPath(path)))
+                val cached = cacheDir.remoteFile(source)
+                val files = NSFileManager.defaultManager
+                if (bypassCache) files.removeItemAtPath(cached, null)
+                val progressive = if (files.fileExistsAtPath(cached)) null else IosRangeSource.probe(source)
+                if (progressive != null) {
+                    try {
+                        openProgressiveDocument(progressive)
+                    } catch (e: PdfException) {
+                        if (e.error !is PdfError.Network) throw e
+                        val path = downloadPdf(source, cacheDir, bypassCache)
+                        IosPdfDocument.from(pdfDocument(NSURL.fileURLWithPath(path)))
+                    }
+                } else {
+                    val path = downloadPdf(source, cacheDir, bypassCache)
+                    IosPdfDocument.from(pdfDocument(NSURL.fileURLWithPath(path)))
+                }
             }
         }
     }
+
+private suspend fun openProgressiveDocument(source: IosRangeSource): IosProgressivePdfDocument {
+    var opened: IosProgressivePdfDocument? = null
+    try {
+        return coroutineScope {
+            val complete = MutableStateFlow(false)
+            val watcher =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        if (!complete.value) source.close()
+                    }
+                }
+            try {
+                IosProgressivePdfDocument.open(source).also { opened = it }
+            } finally {
+                complete.value = true
+                watcher.cancel()
+            }
+        }
+    } catch (e: CancellationException) {
+        withContext(NonCancellable) { opened?.close() ?: source.close() }
+        throw e
+    }
+}
 
 @Composable
 internal actual fun rememberCacheDir(): CacheDir =

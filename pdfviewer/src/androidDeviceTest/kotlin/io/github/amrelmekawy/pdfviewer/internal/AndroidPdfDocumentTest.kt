@@ -97,6 +97,24 @@ class AndroidPdfDocumentTest {
         }
 
     @Test
+    fun tilesMatchTheCorrespondingWholePagePixels() =
+        runBlocking {
+            val document = open(PdfSource.Bytes(pdf(200 to 300)))
+            val whole = document.renderPage(0, 400).asAndroidBitmap()
+            for (top in listOf(0, 300)) {
+                for (left in listOf(0, 200)) {
+                    val tile = document.renderTile(0, PageTile(400, 600, left, top, 200, 300)).asAndroidBitmap()
+                    for (y in listOf(10, 150, 290)) {
+                        for (x in listOf(10, 100, 190)) {
+                            assertEquals(whole.getPixel(left + x, top + y), tile.getPixel(x, y))
+                        }
+                    }
+                }
+            }
+            document.close()
+        }
+
+    @Test
     fun missingFileIsNotFound() = runBlocking { assertFailsToOpen(PdfError.NotFound, PdfSource.File("/does/not/exist.pdf")) }
 
     @Test

@@ -38,6 +38,11 @@ internal class FakePdfDocument(
             FakeImageBitmap(widthPx, bitmapHeightFor(size, widthPx))
         }
 
+    override suspend fun renderTile(
+        index: Int,
+        tile: PageTile,
+    ): ImageBitmap = FakeImageBitmap(tile.width, tile.height)
+
     override suspend fun close() {
         lock.withLock { closeCount++ }
     }
